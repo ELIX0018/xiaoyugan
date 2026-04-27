@@ -8,7 +8,33 @@ STOCK_INIT_PRICE = 10.0
 STOCK_INIT_SHARES = 10000
 VIRTUAL_USER_NAME = "virtual_trader"
 VIRTUAL_USER_PASSWORD = "virtual_password_123"
-PRICE_FACTOR = 1.0
+PRICE_FACTOR = 10.0
+
+ORDER_BOOK_SPREAD = 0.005
+
+TRADE_ACTIVITY = {
+    "buy_volume": 0,
+    "sell_volume": 0,
+    "last_update": None
+}
+
+
+def reset_trade_activity():
+    global TRADE_ACTIVITY
+    TRADE_ACTIVITY = {
+        "buy_volume": 0,
+        "sell_volume": 0,
+        "last_update": None
+    }
+
+
+def add_trade_activity(is_buy: bool, shares: int):
+    global TRADE_ACTIVITY
+    if is_buy:
+        TRADE_ACTIVITY["buy_volume"] += shares
+    else:
+        TRADE_ACTIVITY["sell_volume"] += shares
+    TRADE_ACTIVITY["last_update"] = datetime.utcnow()
 
 
 def get_or_create_virtual_user(db: Session) -> User:
@@ -102,27 +128,36 @@ def generate_order_book(db: Session, current_price: float, stock_id: int = None)
         "asks": []
     }
     
-    buy_volume = 100
-    sell_volume = 100
+    activity_buy = TRADE_ACTIVITY["buy_volume"]
+    activity_sell = TRADE_ACTIVITY["sell_volume"]
+    
+    db_buy = 0
+    db_sell = 0
     
     if stock_id:
-        stats = get_recent_trades_stats(db, stock_id)
-        buy_volume = max(50, stats["buy_volume"] // 2 if stats["buy_volume"] > 0 else 100)
-        sell_volume = max(50, stats["sell_volume"] // 2 if stats["sell_volume"] > 0 else 100)
+        stats = get_recent_trades_stats(db, stock_id, limit=10)
+        db_buy = stats["buy_volume"]
+        db_sell = stats["sell_volume"]
     
-    bid_spread = current_price * 0.001
-    ask_spread = current_price * 0.001
+    total_buy = activity_buy + db_buy
+    total_sell = activity_sell + db_sell
+    
+    base_buy = max(100, total_buy) if total_buy > 0 else 150
+    base_sell = max(100, total_sell) if total_sell > 0 else 150
+    
+    bid_spread = current_price * ORDER_BOOK_SPREAD
+    ask_spread = current_price * ORDER_BOOK_SPREAD
     
     for i in range(1, 4):
         bid_price = round(current_price - (i * bid_spread), 2)
-        bid_shares = buy_volume // i + random.randint(20, 60)
+        bid_shares = base_buy // i + random.randint(30, 80)
         orders["bids"].append({
             "price": bid_price,
             "shares": bid_shares
         })
         
         ask_price = round(current_price + (i * ask_spread), 2)
-        ask_shares = sell_volume // i + random.randint(20, 60)
+        ask_shares = base_sell // i + random.randint(30, 80)
         orders["asks"].append({
             "price": ask_price,
             "shares": ask_shares
@@ -161,6 +196,8 @@ def buy_stock(db: Session, user_id: int, stock_id: int, shares: int) -> Tuple[bo
     
     update_user_holdings(db, user_id, stock_id, shares)
     
+    add_trade_activity(is_buy=True, shares=shares)
+    
     trade = TradeRecord(
         user_id=user_id,
         stock_id=stock_id,
@@ -172,7 +209,7 @@ def buy_stock(db: Session, user_id: int, stock_id: int, shares: int) -> Tuple[bo
     db.add(trade)
     db.commit()
     
-    return True, "买入成功"
+    return True, f"买入成功！价格从 {current_price} 上涨到 {new_price}"
 
 
 def sell_stock(db: Session, user_id: int, stock_id: int, shares: int) -> Tuple[bool, str]:
@@ -204,6 +241,8 @@ def sell_stock(db: Session, user_id: int, stock_id: int, shares: int) -> Tuple[b
     
     update_user_holdings(db, user_id, stock_id, -shares)
     
+    add_trade_activity(is_buy=False, shares=shares)
+    
     trade = TradeRecord(
         user_id=user_id,
         stock_id=stock_id,
@@ -215,7 +254,7 @@ def sell_stock(db: Session, user_id: int, stock_id: int, shares: int) -> Tuple[b
     db.add(trade)
     db.commit()
     
-    return True, "卖出成功"
+    return True, f"卖出成功！价格从 {current_price} 下跌到 {new_price}"
 
 
 def record_price_history(db: Session, stock_id: int):
@@ -235,7 +274,7 @@ def virtual_trader_execute(db: Session):
     stock = get_or_create_stock(db)
     
     is_buy = random.choice([True, False])
-    shares = random.randint(5, 20)
+    shares = random.randint(10, 50)
     
     if not is_buy:
         user_holdings = get_user_holdings(db, virtual_user.id, stock.id)
