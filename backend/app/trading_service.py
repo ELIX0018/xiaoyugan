@@ -8,6 +8,7 @@ STOCK_INIT_PRICE = 10.0
 STOCK_INIT_SHARES = 10000
 VIRTUAL_USER_NAME = "virtual_trader"
 VIRTUAL_USER_PASSWORD = "virtual_password_123"
+PRICE_FACTOR = 1.0
 
 
 def get_or_create_virtual_user(db: Session) -> User:
@@ -70,7 +71,7 @@ def update_user_holdings(db: Session, user_id: int, stock_id: int, shares: int):
 
 def calculate_new_price(current_price: float, shares: int, is_buy: bool) -> float:
     total_shares = STOCK_INIT_SHARES
-    price_factor = shares / total_shares * 0.001
+    price_factor = shares / total_shares * PRICE_FACTOR
     if is_buy:
         new_price = current_price * (1 + price_factor)
     else:
@@ -78,22 +79,50 @@ def calculate_new_price(current_price: float, shares: int, is_buy: bool) -> floa
     return round(new_price, 2)
 
 
-def generate_order_book(db: Session, current_price: float) -> Dict:
+def get_recent_trades_stats(db: Session, stock_id: int, limit: int = 20) -> Dict:
+    from .models import TradeRecord
+    trades = db.query(TradeRecord).filter(
+        TradeRecord.stock_id == stock_id
+    ).order_by(TradeRecord.executed_at.desc()).limit(limit).all()
+    
+    buy_volume = sum(t.shares for t in trades if t.trade_type == 'buy')
+    sell_volume = sum(t.shares for t in trades if t.trade_type == 'sell')
+    total_trades = len(trades)
+    
+    return {
+        "buy_volume": buy_volume,
+        "sell_volume": sell_volume,
+        "total_trades": total_trades
+    }
+
+
+def generate_order_book(db: Session, current_price: float, stock_id: int = None) -> Dict:
     orders = {
         "bids": [],
         "asks": []
     }
     
+    buy_volume = 100
+    sell_volume = 100
+    
+    if stock_id:
+        stats = get_recent_trades_stats(db, stock_id)
+        buy_volume = max(50, stats["buy_volume"] // 2 if stats["buy_volume"] > 0 else 100)
+        sell_volume = max(50, stats["sell_volume"] // 2 if stats["sell_volume"] > 0 else 100)
+    
+    bid_spread = current_price * 0.001
+    ask_spread = current_price * 0.001
+    
     for i in range(1, 4):
-        bid_price = round(current_price - (i * 0.01), 2)
-        bid_shares = random.randint(50, 200)
+        bid_price = round(current_price - (i * bid_spread), 2)
+        bid_shares = buy_volume // i + random.randint(20, 60)
         orders["bids"].append({
             "price": bid_price,
             "shares": bid_shares
         })
         
-        ask_price = round(current_price + (i * 0.01), 2)
-        ask_shares = random.randint(50, 200)
+        ask_price = round(current_price + (i * ask_spread), 2)
+        ask_shares = sell_volume // i + random.randint(20, 60)
         orders["asks"].append({
             "price": ask_price,
             "shares": ask_shares

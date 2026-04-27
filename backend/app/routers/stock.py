@@ -57,7 +57,7 @@ def get_order_book(
     current_user: User = Depends(get_current_user)
 ):
     stock = get_or_create_stock(db)
-    order_book = generate_order_book(db, stock.current_price)
+    order_book = generate_order_book(db, stock.current_price, stock.id)
     return OrderBook(**order_book)
 
 
